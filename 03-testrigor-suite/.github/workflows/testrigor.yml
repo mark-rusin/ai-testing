@@ -1,0 +1,51 @@
+name: testRigor E2E Tests
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch: # Позволяет запускать прогон вручную кнопкой на GitHub
+
+jobs:
+  run-testrigor-suite:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Trigger testRigor Test Run and wait for results
+        env:
+          AUTH_TOKEN: ${{ secrets.TESTRIGOR_AUTH_TOKEN }}
+          SUITE_ID: "aC83hYk86wZZ8QW6i"
+        run: |
+          RESPONSE=$(curl -s -X POST "https://api.testrigor.com/api/v1/apps/${SUITE_ID}/retest" \
+            -H "auth-token: ${AUTH_TOKEN}" \
+            -H "Content-Type: application/json" \
+            -d '{"forceCancelPreviousTesting": true}')
+          
+          echo "Server response: $RESPONSE"
+          
+          # Извлекаем прямую ссылку на отчет и ID прогона
+          REPORT_URL=$(echo "$RESPONSE" | jq -r '.url // empty')
+          TASK_ID=$(echo "$RESPONSE" | jq -r '.taskId // empty')
+          
+          if [ -z "$TASK_ID" ]; then
+            echo "Ошибка запуска прогона. Проверьте SUITE_ID и AUTH_TOKEN."
+            exit 1
+          fi
+          
+          echo "Отчет testRigor доступен по ссылке: $REPORT_URL"
+          echo "Отчет testRigor: $REPORT_URL" >> $GITHUB_STEP_SUMMARY
+          
+          # Ожидаем завершения прогона в облаке testRigor
+          while true; do
+            STATUS_RESP=$(curl -s -X GET "https://api.testrigor.com/api/v1/apps/${SUITE_ID}/runs/${TASK_ID}" \
+              -H "auth-token: ${AUTH_TOKEN}")
+            STATUS=$(echo "$STATUS_RESP" | jq -r '.status')
+            echo "Текущий статус прогона: $STATUS"
+            
+            if [ "$STATUS" = "Finished" ]; then
+              echo "Все тесты успешно пройдены!"
+              exit 0
+            elif [ "$STATUS" = "Failed" ] || [ "$STATUS" = "Canceled" ]; then
+              echo "Часть тестов упала. Подробности по ссылке: $REPORT_URL"
+              exit 1
+            fi
+            sleep 15
+          done
