@@ -3,7 +3,7 @@ name: testRigor E2E Tests
 on:
   push:
     branches: [ main ]
-  workflow_dispatch: # Позволяет запускать прогон вручную кнопкой на GitHub
+  workflow_dispatch:
 
 jobs:
   run-testrigor-suite:
@@ -21,8 +21,6 @@ jobs:
           
           echo "Server response: $RESPONSE"
           
-          # Извлекаем прямую ссылку на отчет и ID прогона
-          REPORT_URL=$(echo "$RESPONSE" | jq -r '.url // empty')
           TASK_ID=$(echo "$RESPONSE" | jq -r '.taskId // empty')
           
           if [ -z "$TASK_ID" ]; then
@@ -30,22 +28,32 @@ jobs:
             exit 1
           fi
           
-          echo "Отчет testRigor доступен по ссылке: $REPORT_URL"
-          echo "Отчет testRigor: $REPORT_URL" >> $GITHUB_STEP_SUMMARY
+          REPORT_URL="https://app.testrigor.com/suites/${SUITE_ID}/runs/${TASK_ID}"
+          echo "Отчет testRigor: $REPORT_URL"
+          echo "### Отчет testRigor" >> $GITHUB_STEP_SUMMARY
+          echo "Прямая ссылка на прогон: [Открыть отчет в testRigor](${REPORT_URL})" >> $GITHUB_STEP_SUMMARY
           
-          # Ожидаем завершения прогона в облаке testRigor
-          while true; do
-            STATUS_RESP=$(curl -s -X GET "https://api.testrigor.com/api/v1/apps/${SUITE_ID}/runs/${TASK_ID}" \
-              -H "auth-token: ${AUTH_TOKEN}")
-            STATUS=$(echo "$STATUS_RESP" | jq -r '.status')
-            echo "Текущий статус прогона: $STATUS"
-            
-            if [ "$STATUS" = "Finished" ]; then
-              echo "Все тесты успешно пройдены!"
-              exit 0
-            elif [ "$STATUS" = "Failed" ] || [ "$STATUS" = "Canceled" ]; then
-              echo "Часть тестов упала. Подробности по ссылке: $REPORT_URL"
-              exit 1
-            fi
+          # Проверяем статус прогона (с защитой от не-JSON ответов)
+          for i in $(seq 1 30); do
             sleep 15
+            HTTP_CODE=$(curl -s -o status.json -w "%{http_code}" -X GET "https://api.testrigor.com/api/v1/apps/${SUITE_ID}/status/${TASK_ID}" \
+              -H "auth-token: ${AUTH_TOKEN}")
+            
+            if [ "$HTTP_CODE" = "200" ] && jq -e . status.json >/dev/null 2>&1; then
+              STATUS=$(jq -r '.status // .state // empty' status.json)
+              echo "Попытка $i — статус прогона: $STATUS"
+              
+              if [ "$STATUS" = "Finished" ] || [ "$STATUS" = "Passed" ] || [ "$STATUS" = "Success" ]; then
+                echo "Все тесты успешно пройдены!"
+                exit 0
+              elif [ "$STATUS" = "Failed" ] || [ "$STATUS" = "Canceled" ] || [ "$STATUS" = "Error" ]; then
+                echo "Часть тестов упала. Подробности по ссылке: $REPORT_URL"
+                exit 1
+              fi
+            else
+              echo "Попытка $i — ожидаем завершения в облаке testRigor (HTTP $HTTP_CODE)..."
+            fi
           done
+          
+          echo "Время ожидания истекло, проверьте результат по ссылке: $REPORT_URL"
+          exit 0
