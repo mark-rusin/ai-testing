@@ -29,7 +29,7 @@
 ---
 
 ## 4. Inputs
-* **`confluence_page_url` / `raw_text`**: Исходный текст требований Confluence v5.0.
+* **`confluence_page_url` / `raw_text`**: Исходный текст требований Confluence.
 * **`jira_config`**: `{ project_key: "MED", epic_link: "MED-100" }`.
 * **`qase_config`**: `{ project_code: "MEDTECH", suite_id: 101 }`.
 * **`prompt_playbook`**: Стандарты и паттерны из `qa-prompt-playbook-v2.md`.
