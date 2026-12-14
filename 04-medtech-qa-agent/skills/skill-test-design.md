@@ -1,4 +1,4 @@
-# Skill Specification: test-design (v1.0)
+# Skill Specification: test-design. Проектирование тест-кейсов Qase на основе требований и рисков.
 
 ## 1. Purpose
 Скилл `test-design` предназначен для автоматического проектирования структурированной тестовой модели и генерации исполняемого набора тест-кейсов (Test Suite) для системы управления тестированием **Qase TMS** на основе бизнес-требований Confluence, контрактов REST API и отчета об аудите требований (`requirements_review.md`).
@@ -9,9 +9,9 @@
 
 ## 2. Inputs
 * **`requirements_spec`** (Markdown): Исходная спецификация требований Confluence.
-* **`requirements_review`** (Markdown): Отчет статического анализа требований `/workspace/out/requirements_review.md`.
-* **`qase_config`** (JSON): Параметры проекта Qase TMS (`project_code`, `suite_id`).
-* **`prompt_playbook_patterns`**: Паттерны RBAC Pairwise, Few-shot, Self-Verification из `qa-prompt-playbook-v2.md`.
+* **`requirements_review`** (Markdown): Отчет статического анализа требований `runs/{RUN_ID}/out/requirements_review.md`.
+* **`qase_config`** (JSON): Параметры проекта Qase TMS (`project_code`, `suite_id?` — ID существующего сьюта, если импорт идёт в него).
+* **`prompt_playbook_patterns`** *(опционально)*: Паттерны RBAC Pairwise, Few-shot, Self-Verification из `qa-prompt-playbook-v2.md`. Если файл не передан, используются правила этого скилла.
 
 ---
 
@@ -22,7 +22,7 @@
 1.2. Применить классические техники тест-дизайна:
    * **Equivalence Partitioning (Эквивалентное разделение):** для валидации полей (Email, Password, Phone).
    * **Boundary Value Analysis (Граничные значения):** длина пароля (7, 8, 64, 65 символов), срок жизни токенов (`exp`), лимит попыток ввода пароля.
-   * **RBAC/ABAC Pairwise Testing:** пересечение 5 ролей (`INTERN`, `RESIDENT`, `ATTENDING`, `CHIEF`, `ADMIN`) и 5 HTTP-методов (`GET`, `POST`, `PATCH`, `DELETE`, `EXPORT`).
+   * **RBAC/ABAC Pairwise Testing:** пересечение клинических ролей (`INTERN`, `RESIDENT`, `ATTENDING`, `CHIEF`, `ADMIN`) и операций над измерениями (`GET`, `POST`, `PATCH`, `DELETE`, `GET /export`). Платформенные роли `USER` и `SUPPORT_LEAD` проверяются в сценариях 2FA/сброса 2FA отдельно.
    * **State Transition Testing:** сброс 2FA саппортом и ротация Refresh-токенов.
 
 ### Этап 2. Проектирование проверок по правилу «Atomic Negative Tests Rule»
@@ -33,22 +33,24 @@
    * `400 Bad Request` — ошибка валидации полей JSON-тела/Query.
    * `401 Unauthorized` — отсутствие, повреждение или истечение срока действия JWT-токена (`exp`).
    * `403 Forbidden` — нехватка прав роли, недостаточный Scope или доступ к чужому пациенту (`assignedDoctorId != doctorId`).
+   * `404 Not Found` — измерение с указанным ID не найдено.
+   * `409 Conflict` — регистрация с уже существующим Email/телефоном.
    * `423 Locked` — заблокированный аккаунт при Brute-force.
 
 ### Этап 3. Сборка и Self-Verification Qase JSON
-3.1. Сформировать древовидную структуру тест-сюитов в Qase TMS (`Registration`, `Authentication & 2FA`, `RBAC & ABAC Access Control`, `Audit & HIPAA`).
+3.1. Сформировать древовидную структуру тест-сюитов в Qase TMS (например, `Registration`, `Authentication & 2FA`, `RBAC & ABAC Access Control`, `Measurement CRUD & Validation`, `Audit & HIPAA`).
 3.2. Выполнить этап **Self-Verification**:
    * Проверить отсутствие дублирующих проверок.
    * Убедиться в маскировании персональных данных (`***`).
-   * Проверить валидность JSON-схемы Qase TMS.
+   * Проверить соответствие `qase_test_suite.json` Output Contract (JSON Schema — если схемы присутствуют в `schemas/`).
 
 ---
 
 ## 4. Rules & Constraints (Правила и ограничения)
 
 1. **Atomic Negative Tests Rule:** Запрещено комбинировать несколько невалидных условий в одном негативном тесте. Одно изменение за один тест.
-2. **Strict HTTP Status Code Mapping:** Ожидаемый результат любого API-теста должен содержать точный HTTP Status Code (`200`, `201`, `401`, `403`, `400`, `423`). Запрещено писать размытые формулировки вида «возвращается ошибка».
-3. **Traceability Guarantee:** Каждый тест-кейс обязан содержать явные привязки `REQ-ID` и `RISK-ID`.
+2. **Strict HTTP Status Code Mapping:** Ожидаемый результат любого API-теста должен содержать точный HTTP Status Code (`200`, `201`, `204`, `400`, `401`, `403`, `404`, `409`, `423`). Запрещено писать размытые формулировки вида «возвращается ошибка».
+3. **Traceability Guarantee:** Каждый тест-кейс обязан содержать явные привязки к `REQ-ID`; при наличии связанного риска — к `RISK-ID`.
 4. **No Unstated Features:** Запрещено генерировать тесты на функционал, отсутствующий в спецификации.
 5. **PII/PHI Sanitization:** Запрещено использовать реальные персональные или медицинские данные в preconditions и тестовых шагах. Все Bearer-токены и API-ключи маскируются `***`.
 
@@ -56,24 +58,27 @@
 
 ## 5. Output Contract (Спецификация артефакта)
 
-Результат сохраняется в файл `/workspace/out/qase_test_suite.json` со следующей структурой:
+Результат сохраняется в файл `runs/{RUN_ID}/out/qase_test_suite.json`. Это **промежуточный контракт**: `local_id` — внутренний идентификатор дерева, `qase_suite_id` / `qase_case_id` заполняются адаптером после импорта (до него — `null`); числовые ID Qase не выдумываются.
 
 ```json
 {
   "project_code": "MEDTECH",
-  "total_suites": 4,
-  "total_cases": 12,
+  "run_id": "20261213T190000Z-medtech-auth",
+  "total_suites": 1,
+  "total_cases": 1,
   "suites": [
     {
-      "id": 101,
+      "local_id": "SUITE-RBAC",
+      "qase_suite_id": null,
       "title": "RBAC & ABAC Access Control",
       "description": "Тесты разграничения доступа по ролям и атрибутам (REQ-CLINIC-*)",
       "cases": [
         {
-          "id": "TC-SEC-01",
+          "local_id": "TC-SEC-01",
+          "qase_case_id": null,
           "title": "Проверка запрета доступа роли ADMIN к клиническим данным (PHI)",
-          "req_id": "REQ-CLINIC-01",
-          "risk_id": "RISK-SEC-01",
+          "req_ids": ["REQ-CLINIC-01"],
+          "risk_ids": ["RISK-SEC-01"],
           "severity": "critical",
           "type": "negative",
           "preconditions": "В системе зарегистрирован администратор с Bearer-токеном роли ADMIN (***)",
@@ -93,11 +98,16 @@
 }
 ```
 
+Примечания:
+* `project_code` в примере иллюстративен; фактический код передаётся во входе и проверяется через `qase_list {entity: "project"}`.
+* `qase_config.suite_id` (если задан) — ID **существующего** сьюта, в который импортируются кейсы; при его отсутствии дерево сьютов создаётся из `suites[]`.
+* Значения `severity`/`type` должны соответствовать допустимым значениям Qase проекта; при расхождении адаптер маппит их и фиксирует маппинг в отчёте.
+
 ---
 
 ## 6. Completion Criteria (Критерии завершения)
-* [x] Файл `/workspace/out/qase_test_suite.json` успешно создан и валиден по JSON-схеме Qase TMS.
-* [x] 100% требований `REQ-*` покрыты хотя бы 1 позитивным и 1 негативным тест-кейсом.
+* [x] Файл `runs/{RUN_ID}/out/qase_test_suite.json` успешно создан, JSON валиден и соответствует §5.
+* [x] 100% требований `REQ-*` покрыты хотя бы 1 позитивным тест-кейсом; негативные кейсы добавлены для требований с негативными сценариями.
 * [x] Все выявленные в `requirements_review.md` риски высокой критичности (`High`) имеют покрывающие негативные проверки.
 * [x] Соблюдено правило `Atomic Negative Tests Rule` во всех негативных сценариях.
 * [x] Все токены и PII-данные маскированы `***`.
