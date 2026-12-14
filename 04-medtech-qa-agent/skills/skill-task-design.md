@@ -1,4 +1,4 @@
-# Skill Specification: Декомпозиция требований в задачи Jira с двойными Acceptance Criteria и трассировкой REQ/RISK
+# Skill Specification: task-design. Декомпозиция требований в задачи Jira с двойными Acceptance Criteria и трассировкой REQ/RISK
 
 ## 1. Purpose
 Скилл `task-design` предназначен для автоматической декомпозиции функциональных требований Confluence и результатов анализа требований (`requirements_review.md`) в структурированный реестр задач для системы **Jira Software** (Epics, Tasks, Sub-tasks).
